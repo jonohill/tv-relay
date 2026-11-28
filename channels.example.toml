@@ -1,0 +1,14 @@
+# Copy to channels.toml. Slugs use lowercase letters, digits and hyphens.
+
+[[channels]]
+slug = "mux-test"
+name = "Mux test stream"
+logo = "https://placehold.co/256x256?text=Mux"
+url = "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+# headers = { Referer = "https://example.com/" }
+
+[[channels]]
+slug = "apple-test"
+name = "Apple test stream"
+logo = "https://placehold.co/256x256?text=Apple"
+url = "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8"

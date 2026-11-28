@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>TV</title>
+    <link rel="stylesheet" href="/static/style.css">
+    <script src="/static/vendor/hls-1.7.4.min.js" defer></script>
+    <script type="module" src="/static/watch.js"></script>
+  </head>
+  <body>
+    <main class="watch">
+      <nav><a href="/">&larr; All channels</a></nav>
+      <div id="stage" class="stage">
+        <div class="player">
+          <video id="video" playsinline></video>
+          <div id="overlay" class="overlay">
+            <p id="status" role="status">Tuning...</p>
+            <button id="retry" type="button" hidden>Try again</button>
+          </div>
+        </div>
+        <div class="controls">
+          <button id="pause" class="icon" type="button" aria-label="Play" title="Play">
+            <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
+            <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+          </button>
+          <button id="mute" class="icon" type="button" aria-label="Mute" title="Mute">
+            <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="stroke" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
+            <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="stroke" d="M16 9l6 6M22 9l-6 6"/></svg>
+          </button>
+          <button id="live" class="live" type="button">Go live</button>
+          <button id="airplay" class="icon" type="button" aria-label="AirPlay" title="AirPlay" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M6 17H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-2"/><path d="M12 14l5 6H7z"/></svg>
+          </button>
+          <button id="cast" class="icon" type="button" aria-label="Cast" title="Cast" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 18v3h3a3 3 0 0 0-3-3zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10zm20-7H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>
+          </button>
+          <button id="fullscreen" class="icon" type="button" aria-label="Full screen" title="Full screen">
+            <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6"/></svg>
+            <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="channel">
+        <div id="logo" class="logo"></div>
+        <h1 id="name"></h1>
+      </div>
+    </main>
+  </body>
+</html>

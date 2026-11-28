@@ -1,0 +1,18 @@
+[project]
+name = "tv-relay"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "pydantic-settings", "uvicorn"]
+
+[dependency-groups]
+dev = ["httpx", "pytest", "pytest-asyncio", "ruff"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP"]

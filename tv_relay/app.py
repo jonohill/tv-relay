@@ -1,0 +1,115 @@
+import asyncio
+import fcntl
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .channels import Channel, load_channels
+from .config import Settings
+from .relay import ChannelError, ChannelRelay
+from .sessions import SessionStore
+
+_STATIC = Path(__file__).parent / "static"
+
+
+class ChannelOut(BaseModel):
+    slug: str
+    name: str
+    logo: str
+
+
+class TuneOut(BaseModel):
+    url: str
+
+
+def create_app(
+    settings: Settings | None = None, channels: Sequence[Channel] | None = None
+) -> FastAPI:
+    settings = settings or Settings()
+    if channels is None:
+        channels = load_channels(settings.channels_file)
+    relays = {c.slug: ChannelRelay(c, settings) for c in channels}
+    sessions = SessionStore(settings.session_ttl)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        settings.segment_dir.mkdir(parents=True, exist_ok=True)
+        with (settings.segment_dir / ".lock").open("w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as e:
+                raise RuntimeError(
+                    f"{settings.segment_dir} is in use by another server"
+                ) from e
+            for relay in relays.values():
+                relay.prepare()
+            yield
+            await asyncio.gather(*(r.close() for r in relays.values()))
+
+    app = FastAPI(title="tv-relay", lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+    )
+
+    def poll(token: str) -> ChannelRelay:
+        slug = sessions.poll(token)
+        if slug is None:
+            raise HTTPException(404, "unknown or expired session")
+        relay = relays[slug]
+        relay.poll()
+        return relay
+
+    app.mount("/static", StaticFiles(directory=_STATIC), name="static")
+
+    @app.get("/", include_in_schema=False)
+    async def index() -> FileResponse:
+        return FileResponse(_STATIC / "index.html")
+
+    @app.get("/watch/{slug}", include_in_schema=False)
+    async def watch(slug: str) -> FileResponse:
+        if slug not in relays:
+            raise HTTPException(404, "unknown channel")
+        return FileResponse(_STATIC / "watch.html")
+
+    @app.get("/channels")
+    async def list_channels() -> list[ChannelOut]:
+        return [ChannelOut(slug=c.slug, name=c.name, logo=c.logo) for c in channels]
+
+    @app.post("/channels/{slug}/tune", status_code=201)
+    async def tune(slug: str) -> TuneOut:
+        relay = relays.get(slug)
+        if relay is None:
+            raise HTTPException(404, "unknown channel")
+        relay.tune()
+        base = settings.base_url.rstrip("/")
+        return TuneOut(url=f"{base}/stream/{sessions.create(slug)}/index.m3u8")
+
+    @app.get("/stream/{token}/index.m3u8")
+    async def playlist(token: str) -> Response:
+        relay = poll(token)
+        try:
+            text = await relay.playlist()
+        except ChannelError as e:
+            raise HTTPException(502, str(e)) from e
+        if text is None:
+            raise HTTPException(503, "stream not ready", {"Retry-After": "2"})
+        return Response(
+            text,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/stream/{token}/{name}")
+    async def segment(token: str, name: str) -> FileResponse:
+        path = poll(token).segment(name)
+        if path is None or not path.exists():
+            raise HTTPException(404, "unknown segment")
+        return FileResponse(path, media_type="video/mp2t")
+
+    return app

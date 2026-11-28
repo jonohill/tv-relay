@@ -1,0 +1,274 @@
+:root {
+  color-scheme: dark;
+  --background: #14161a;
+  --surface: #23272e;
+  --border: #3a404a;
+  --text: #f1f3f5;
+  --muted: #a4abb6;
+  --live: #e5383b;
+  --focus: #6cb2ff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+
+main {
+  margin: 0 auto;
+  padding: 1.5rem max(1rem, env(safe-area-inset-right)) 2rem
+    max(1rem, env(safe-area-inset-left));
+}
+
+a {
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.channels {
+  max-width: 75rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(10rem, 40%), 1fr));
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.logo {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.logo:hover {
+  border-color: var(--text);
+}
+
+.logo img {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  object-fit: contain;
+  /* Logos can be dark or light on transparent, so dark ones need an outline. */
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 80%))
+    drop-shadow(0 0 1px rgb(255 255 255 / 60%));
+}
+
+.watch {
+  max-width: 50rem;
+}
+
+nav a {
+  display: inline-block;
+  padding: 0.5rem 0;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--text);
+}
+
+.player {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: 0.5rem;
+  background: #000;
+}
+
+.player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  background: rgb(0 0 0 / 50%);
+}
+
+.overlay p {
+  margin: 0;
+}
+
+.controls {
+  display: flex;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1.25rem;
+}
+
+button {
+  min-width: 5.5rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--text);
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  min-width: 3rem;
+  padding: 0;
+}
+
+.icon svg {
+  width: 1.375rem;
+  height: 1.375rem;
+  fill: currentColor;
+}
+
+.icon .stroke {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+}
+
+.icon:not(.is-on) .icon-on,
+.icon.is-on .icon-off {
+  display: none;
+}
+
+#airplay.is-on,
+#cast.is-on {
+  color: var(--focus);
+}
+
+.stage:fullscreen {
+  background: #000;
+}
+
+.stage:fullscreen .player {
+  height: 100%;
+  border-radius: 0;
+  aspect-ratio: auto;
+}
+
+.stage:fullscreen .controls {
+  position: absolute;
+  inset: auto 0 0;
+  margin: 0;
+  padding: 3rem max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  background: linear-gradient(transparent, rgb(0 0 0 / 70%));
+  transition: opacity 0.3s;
+}
+
+.stage.is-idle:fullscreen {
+  cursor: none;
+}
+
+.stage.is-idle:fullscreen .controls {
+  opacity: 0;
+}
+
+.stage.is-idle:fullscreen .controls button {
+  cursor: none;
+}
+
+.live {
+  margin-left: auto;
+}
+
+.live::before {
+  content: "";
+  display: inline-block;
+  width: 0.6em;
+  height: 0.6em;
+  margin-right: 0.5em;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.live.is-live::before {
+  background: var(--live);
+}
+
+.channel {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.channel .logo {
+  flex: none;
+  width: 8rem;
+  padding: 0.5rem;
+}
+
+.channel h1 {
+  min-width: 0;
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  main {
+    padding-top: 0.75rem;
+  }
+
+  .stage:not(:fullscreen) .player {
+    margin-inline: -1rem;
+    border-radius: 0;
+  }
+
+  .channel .logo {
+    width: 6rem;
+  }
+
+  .channel h1 {
+    font-size: 1.25rem;
+  }
+}
