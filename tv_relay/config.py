@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     """Input read speed, as a multiple of real time."""
     initial_burst: float = 8
     """Input duration read unpaced at startup."""
+    max_bandwidth: int | None = None
+    """Highest HLS variant BANDWIDTH to use, in bits/s. None means no limit."""
 
     stall_timeout: float = 15
     """Time without a new segment before a restart. Also the network I/O timeout."""

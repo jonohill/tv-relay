@@ -13,7 +13,11 @@ _CONFIG_FATAL = re.compile(
 
 
 def build_command(
-    settings: Settings, channel: Channel, playlist: Path, segment_pattern: Path
+    settings: Settings,
+    channel: Channel,
+    url: str,
+    playlist: Path,
+    segment_pattern: Path,
 ) -> list[str]:
     headers = "".join(f"{k}: {v}\r\n" for k, v in channel.headers.items())
     return [
@@ -25,7 +29,7 @@ def build_command(
         *("-readrate", str(settings.read_rate)),
         *("-readrate_initial_burst", str(settings.initial_burst)),
         *(("-headers", headers) if headers else ()),
-        *("-i", channel.url),
+        *("-i", url),
         *("-c", "copy", "-sn", "-dn"),
         *("-f", "hls", "-hls_time", str(settings.segment_time)),
         # The server reads this list on a timer, so it must outlast a burst of segments.

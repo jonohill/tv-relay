@@ -32,6 +32,16 @@ def media(tmp_path_factory):
         + ["-hls_list_size", "0", d / "src.m3u8"],
         check=True,
     )
+    (d / "m").mkdir()
+    media_lines = (d / "src.m3u8").read_text().splitlines()
+    (d / "m" / "v.m3u8").write_text(
+        "\n".join(x if x.startswith("#") else f"../{x}" for x in media_lines)
+    )
+    (d / "m" / "master.m3u8").write_text(
+        "#EXTM3U\n"
+        '#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS="avc1.42c00d,mp4a.40.2"\n../404\n'
+        "#EXT-X-STREAM-INF:BANDWIDTH=2000\nv.m3u8\n"
+    )
     return d
 
 
@@ -45,6 +55,11 @@ def upstream(media):
             hits.append(name)
             if name.isdigit():
                 self.send_error(int(name))
+                return
+            if name == "moved":
+                self.send_response(302)
+                self.send_header("Location", "/m/master.m3u8")
+                self.end_headers()
                 return
             if name == "hang":
                 time.sleep(5)
@@ -69,7 +84,7 @@ def upstream(media):
 @asynccontextmanager
 async def running(tmp_path, base, **overrides):
     paths = {"ts": "src.ts", "hls": "src.m3u8", "gone": "404", "busy": "503"}
-    paths["hang"] = "hang"
+    paths |= {"hang": "hang", "master": "moved"}
     channels = [Channel(s, s, "logo", f"{base}/{p}") for s, p in paths.items()]
     defaults = {"base_url": "http://test", "backoff_initial": 0.05}
     settings = Settings(segment_dir=tmp_path, **defaults | overrides)
@@ -136,7 +151,8 @@ async def test_sessions_share_process(tmp_path, upstream):
         urls = [await tune(client, "ts") for _ in range(3)]
         rs = await asyncio.gather(*(client.get(u) for u in urls))
         assert {r.status_code for r in rs} == {200} and len(set(urls)) == 3
-        assert upstream[1] == ["src.ts"]
+        # One request checks for a master playlist, the other is ffmpeg's.
+        assert upstream[1] == ["src.ts", "src.ts"]
 
 
 async def test_crash_continues_playlist(tmp_path, upstream):
@@ -194,7 +210,7 @@ async def test_recoverable_errors_become_fatal(tmp_path, upstream):
     async with running(tmp_path, upstream[0], max_failures=3) as client:
         r = await client.get(await tune(client, "busy"))
         assert r.status_code == 502 and r.json()["detail"] == "upstream unavailable"
-        assert upstream[1].count("503") == 3
+        assert upstream[1].count("503") == 2 * 3
 
 
 async def test_missing_ffmpeg_is_fatal(tmp_path, upstream):
@@ -246,3 +262,15 @@ async def test_leftover_process_killed(tmp_path, upstream):
     async with running(tmp_path, upstream[0]):
         assert leftover.wait(5) == -signal.SIGKILL
         assert not (d / "run9-0.ts").exists()
+
+
+@pytest.mark.parametrize(("limit", "status"), [(None, 200), (1500, 502)])
+async def test_master_playlist_uses_one_variant(tmp_path, upstream, limit, status):
+    async with running(tmp_path, upstream[0], max_bandwidth=limit) as client:
+        r = await client.get(await tune(client, "master"))
+        assert r.status_code == status
+        hits = upstream[1]
+        assert hits[:2] == ["moved", "m/master.m3u8"]
+        assert ("m/v.m3u8" in hits) != ("404" in hits)
+        if status == 502:
+            assert r.json()["detail"] == "upstream returned HTTP 404"

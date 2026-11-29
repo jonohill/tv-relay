@@ -12,6 +12,7 @@ from .channels import Channel
 from .config import Settings
 from .ffmpeg import build_command, fatal_reason
 from .playlist import Timeline, parse_segments
+from .upstream import resolve_input
 
 log = logging.getLogger("uvicorn.error")
 
@@ -123,11 +124,13 @@ class ChannelRelay:
 
     async def _run_once(self) -> tuple[bool, list[str]]:
         """Run ffmpeg until it exits, stalls or the channel is idle."""
+        # Variant URLs can carry per-session tokens, so resolve on every run.
+        url = await resolve_input(self.channel, self._settings)
         self._run += 1
         self._timeline.begin_run()
         playlist = self._dir / f"run{self._run}.m3u8"
         pattern = self._dir / f"run{self._run}-%d.ts"
-        command = build_command(self._settings, self.channel, playlist, pattern)
+        command = build_command(self._settings, self.channel, url, playlist, pattern)
         try:
             process = await asyncio.create_subprocess_exec(
                 *command,
