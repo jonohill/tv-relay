@@ -2,10 +2,10 @@
 name = "tv-relay"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["fastapi", "pydantic-settings", "uvicorn"]
+dependencies = ["fastapi", "httpx", "pydantic-settings", "uvicorn"]
 
 [dependency-groups]
-dev = ["httpx", "pytest", "pytest-asyncio", "ruff"]
+dev = ["pytest", "pytest-asyncio", "ruff"]
 
 [build-system]
 requires = ["hatchling"]

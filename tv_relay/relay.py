@@ -12,6 +12,7 @@ from .channels import Channel
 from .config import Settings
 from .ffmpeg import build_command, fatal_reason
 from .playlist import Timeline, parse_segments
+from .proxy import Kind, UpstreamProxy
 from .upstream import resolve_input
 
 log = logging.getLogger("uvicorn.error")
@@ -24,9 +25,12 @@ class ChannelError(Exception):
 
 
 class ChannelRelay:
-    def __init__(self, channel: Channel, settings: Settings):
+    def __init__(
+        self, channel: Channel, settings: Settings, proxy: UpstreamProxy | None = None
+    ):
         self.channel = channel
         self._settings = settings
+        self._proxy = proxy
         self._dir = (settings.segment_dir / channel.slug).resolve()
         self._pid_file = self._dir / "ffmpeg.pid"
         self._timeline = Timeline(
@@ -125,7 +129,17 @@ class ChannelRelay:
     async def _run_once(self) -> tuple[bool, list[str]]:
         """Run ffmpeg until it exits, stalls or the channel is idle."""
         # Variant URLs can carry per-session tokens, so resolve on every run.
-        url = await resolve_input(self.channel, self._settings)
+        url, is_hls = await resolve_input(self.channel, self._settings)
+        session = self._proxy.open(self.channel) if is_hls and self._proxy else None
+        if session:
+            url = session.register(url, Kind.PLAYLIST)
+        try:
+            return await self._run_ffmpeg(url)
+        finally:
+            if session:
+                session.close()
+
+    async def _run_ffmpeg(self, url: str) -> tuple[bool, list[str]]:
         self._run += 1
         self._timeline.begin_run()
         playlist = self._dir / f"run{self._run}.m3u8"

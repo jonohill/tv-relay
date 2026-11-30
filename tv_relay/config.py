@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     """Input duration read unpaced at startup."""
     max_bandwidth: int | None = None
     """Highest HLS variant BANDWIDTH to use, in bits/s. None means no limit."""
+    upstream_proxy: bool = True
+    """Fetch HLS playlists and segments for ffmpeg over kept-alive connections."""
+    prefetch_segments: int = 2
+    """Number of segments the upstream proxy fetches ahead of ffmpeg."""
 
     stall_timeout: float = 15
     """Time without a new segment before a restart. Also the network I/O timeout."""

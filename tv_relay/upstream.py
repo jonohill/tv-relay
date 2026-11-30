@@ -88,8 +88,8 @@ def _fetch_playlist(
         return response.geturl(), body.decode(errors="replace")
 
 
-async def resolve_input(channel: Channel, settings: Settings) -> str:
-    """Return the URL of a single variant if channel.url is a master playlist.
+async def resolve_input(channel: Channel, settings: Settings) -> tuple[str, bool]:
+    """Return (URL, is HLS playlist), using a single variant of a master playlist.
 
     Falls back to channel.url on any failure, so ffmpeg reports upstream errors.
     """
@@ -102,17 +102,17 @@ async def resolve_input(channel: Channel, settings: Settings) -> str:
     # Exception messages can contain the URL, which can hold credentials.
     except urllib.error.HTTPError as e:
         log.warning("%s: master playlist fetch failed: HTTP %d", channel.slug, e.code)
-        return channel.url
+        return channel.url, False
     except Exception as e:
         log.warning(
             "%s: master playlist fetch failed: %s", channel.slug, type(e).__name__
         )
-        return channel.url
+        return channel.url, False
     if fetched is None:
-        return channel.url
+        return channel.url, False
     final_url, text = fetched
     if not (variants := parse_master(text, final_url)):
-        return channel.url
+        return channel.url, True
     variant = choose_variant(variants, settings.max_bandwidth)
     if variant.separate_audio:
         log.info(
@@ -120,11 +120,11 @@ async def resolve_input(channel: Channel, settings: Settings) -> str:
             channel.slug,
             variant.bandwidth,
         )
-        return channel.url
+        return channel.url, True
     log.info(
         "%s: using variant BANDWIDTH=%d RESOLUTION=%s",
         channel.slug,
         variant.bandwidth,
         variant.resolution,
     )
-    return variant.uri
+    return variant.uri, True

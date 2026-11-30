@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from .channels import Channel, load_channels
 from .config import Settings
+from .proxy import UpstreamProxy
 from .relay import ChannelError, ChannelRelay
 from .sessions import SessionStore
 
@@ -34,7 +35,8 @@ def create_app(
     settings = settings or Settings()
     if channels is None:
         channels = load_channels(settings.channels_file)
-    relays = {c.slug: ChannelRelay(c, settings) for c in channels}
+    proxy = UpstreamProxy(settings) if settings.upstream_proxy else None
+    relays = {c.slug: ChannelRelay(c, settings, proxy) for c in channels}
     sessions = SessionStore(settings.session_ttl)
 
     @asynccontextmanager
@@ -49,8 +51,14 @@ def create_app(
                 ) from e
             for relay in relays.values():
                 relay.prepare()
-            yield
-            await asyncio.gather(*(r.close() for r in relays.values()))
+            if proxy:
+                await proxy.start()
+            try:
+                yield
+            finally:
+                await asyncio.gather(*(r.close() for r in relays.values()))
+                if proxy:
+                    await proxy.stop()
 
     app = FastAPI(title="tv-relay", lifespan=lifespan)
     app.add_middleware(
