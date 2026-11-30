@@ -48,6 +48,14 @@ jobs:
         with:
           images: ${{ env.IMAGE }}
 
+      - name: Test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          target: test
+          cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
+
       # Push by digest only. The merge job assembles the tagged multi-arch manifest.
       - id: build
         uses: docker/build-push-action@v6

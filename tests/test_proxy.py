@@ -145,7 +145,7 @@ async def test_upstream_status_passed_through(proxy, upstream):
         assert r.status_code == 404
 
 
-async def test_ffmpeg_relays_encrypted_stream(tmp_path, upstream):
+async def test_ffmpeg_relays_encrypted_stream(tmp_path, upstream, caplog):
     base, hits = upstream
     settings = Settings(segment_dir=tmp_path, base_url="http://test")
     app = create_app(settings, [Channel("aes", "aes", "logo", f"{base}/aes.m3u8")])
@@ -160,3 +160,5 @@ async def test_ffmpeg_relays_encrypted_stream(tmp_path, upstream):
             data = (await client.get(url.replace("index.m3u8", name))).content
             assert data[0] == 0x47
     assert "enc.key" in {name for name, _ in hits}
+    # ffmpeg 7 warns this when it cannot tell where a response body ends.
+    assert "prematurely" not in caplog.text
