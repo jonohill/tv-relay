@@ -14,6 +14,7 @@ from .channels import Channel, load_channels
 from .config import Settings
 from .proxy import UpstreamProxy
 from .relay import ChannelError, ChannelRelay
+from .s3 import S3Uploader
 from .sessions import SessionStore
 
 _STATIC = Path(__file__).parent / "static"
@@ -36,7 +37,8 @@ def create_app(
     if channels is None:
         channels = load_channels(settings.channels_file)
     proxy = UpstreamProxy(settings) if settings.upstream_proxy else None
-    relays = {c.slug: ChannelRelay(c, settings, proxy) for c in channels}
+    uploader = S3Uploader(settings) if settings.s3_enabled else None
+    relays = {c.slug: ChannelRelay(c, settings, proxy, uploader) for c in channels}
     sessions = SessionStore(settings.session_ttl)
 
     @asynccontextmanager
@@ -53,10 +55,14 @@ def create_app(
                 relay.prepare()
             if proxy:
                 await proxy.start()
+            if uploader:
+                await uploader.start()
             try:
                 yield
             finally:
                 await asyncio.gather(*(r.close() for r in relays.values()))
+                if uploader:
+                    await uploader.stop()
                 if proxy:
                     await proxy.stop()
 

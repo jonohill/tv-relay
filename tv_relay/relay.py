@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import re
+import secrets
 import signal
 import subprocess
 import time
@@ -13,6 +14,7 @@ from .config import Settings
 from .ffmpeg import build_command, fatal_reason
 from .playlist import Timeline, parse_segments
 from .proxy import Kind, UpstreamProxy
+from .s3 import S3Uploader, UploadError
 from .upstream import resolve_input
 
 log = logging.getLogger("uvicorn.error")
@@ -26,11 +28,16 @@ class ChannelError(Exception):
 
 class ChannelRelay:
     def __init__(
-        self, channel: Channel, settings: Settings, proxy: UpstreamProxy | None = None
+        self,
+        channel: Channel,
+        settings: Settings,
+        proxy: UpstreamProxy | None = None,
+        uploader: S3Uploader | None = None,
     ):
         self.channel = channel
         self._settings = settings
         self._proxy = proxy
+        self._uploader = uploader
         self._dir = (settings.segment_dir / channel.slug).resolve()
         self._pid_file = self._dir / "ffmpeg.pid"
         self._timeline = Timeline(
@@ -44,6 +51,7 @@ class ChannelRelay:
         self._error: str | None = None
         self._last_poll = 0.0
         self._run = 0
+        self._key_prefix = ""
 
     def prepare(self) -> None:
         """Remove processes and files left by a previous server."""
@@ -141,6 +149,8 @@ class ChannelRelay:
 
     async def _run_ffmpeg(self, url: str) -> tuple[bool, list[str]]:
         self._run += 1
+        # Run numbers restart with the server, and uploaded keys must never repeat.
+        self._key_prefix = f"{self.channel.slug}/{secrets.token_urlsafe(16)}"
         self._timeline.begin_run()
         playlist = self._dir / f"run{self._run}.m3u8"
         pattern = self._dir / f"run{self._run}-%d.ts"
@@ -200,10 +210,22 @@ class ChannelRelay:
         fresh = [(name, duration) for name, duration in entries if name not in seen]
         for name, duration in fresh:
             seen.add(name)
-            self._timeline.append(name, duration)
-        if fresh:
+            self._timeline.append(name, duration, await self._upload(name))
             await self._notify()
         return bool(fresh)
+
+    async def _upload(self, name: str) -> str | None:
+        """Upload a segment and return its URL, or None to serve it locally."""
+        if self._uploader is None or not self._uploader.available:
+            return None
+        path = self._dir / name
+        try:
+            uri = await self._uploader.put(f"{self._key_prefix}/{name}", path)
+        except (UploadError, OSError) as e:
+            log.warning("%s: serving %s locally: %s", self.channel.slug, name, e)
+            return None
+        path.unlink(missing_ok=True)
+        return uri
 
     def _remove_unused(self, run: int) -> None:
         """Remove a run's playlist and any segments that never reached the timeline."""

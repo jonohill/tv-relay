@@ -16,6 +16,7 @@ import pytest
 from tv_relay.app import create_app
 from tv_relay.channels import Channel
 from tv_relay.config import Settings
+from tv_relay.s3 import UploadError
 
 
 @pytest.fixture(scope="session")
@@ -274,3 +275,81 @@ async def test_master_playlist_uses_one_variant(tmp_path, upstream, limit, statu
         assert ("m/v.m3u8" in hits) != ("404" in hits)
         if status == 502:
             assert r.json()["detail"] == "upstream returned HTTP 404"
+
+
+class FakeUploader:
+    def __init__(self, settings):
+        self.keys = []
+        self.fail = False
+        self.available = True
+
+    async def start(self):
+        pass
+
+    async def stop(self):
+        pass
+
+    async def put(self, key, path):
+        assert path.stat().st_size > 0
+        if self.fail:
+            raise UploadError("down")
+        self.keys.append(key)
+        return f"https://cdn.test/{key}"
+
+
+@pytest.fixture
+def uploader(monkeypatch):
+    fake = FakeUploader(None)
+    monkeypatch.setattr("tv_relay.app.S3Uploader", lambda settings: fake)
+    return fake
+
+
+S3 = {
+    "s3_endpoint": "https://storage.test/",
+    "s3_access_key_id": "key",
+    "s3_secret_access_key": "secret",
+    "s3_bucket": "bucket",
+    "s3_public_url": "https://cdn.test",
+}
+
+
+def entries(playlist):
+    return [x for x in playlist.splitlines() if x and not x.startswith("#")]
+
+
+async def test_uploaded_segments_listed_in_order(tmp_path, upstream, uploader):
+    async with running(tmp_path, upstream[0], **S3) as client:
+        url = await tune(client, "ts")
+        assert (await client.get(url)).status_code == 200
+
+        async def several():
+            return len(entries((await client.get(url)).text)) >= 3
+
+        await until(several)
+        listed = entries((await client.get(url)).text)
+        prefix = uploader.keys[0].rsplit("/", 1)[0]
+        assert prefix.startswith("ts/") and len(prefix) > len("ts/") + 16
+        assert listed == [f"https://cdn.test/{k}" for k in uploader.keys[: len(listed)]]
+        assert [k.rsplit("/", 1)[1] for k in uploader.keys[:3]] == [
+            "run1-0.ts",
+            "run1-1.ts",
+            "run1-2.ts",
+        ]
+        assert not (tmp_path / "ts" / "run1-0.ts").exists()
+        local = await client.get(url.replace("index.m3u8", "run1-0.ts"))
+        assert local.status_code == 404
+
+
+@pytest.mark.parametrize("cause", ["failure", "breaker"])
+async def test_segments_served_locally_without_upload(
+    tmp_path, upstream, uploader, cause
+):
+    uploader.fail = cause == "failure"
+    uploader.available = cause != "breaker"
+    async with running(tmp_path, upstream[0], **S3) as client:
+        url = await tune(client, "ts")
+        name = entries((await client.get(url)).text)[0]
+        assert name == "run1-0.ts"
+        data = (await client.get(url.replace("index.m3u8", name))).content
+        assert data[0] == 0x47
+    assert uploader.keys == []

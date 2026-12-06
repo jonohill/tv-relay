@@ -57,3 +57,31 @@ def test_timeline_sequences_across_runs(tmp_path):
 def test_fatal_reason(lines, expected):
     reason = fatal_reason(lines)
     assert reason is None if expected is None else expected in reason
+
+
+def test_timeline_mixes_remote_and_local(tmp_path):
+    timeline = Timeline(tmp_path, size=2, retained=5, target=2)
+    timeline.begin_run()
+    for name in ("a", "b", "c"):
+        (tmp_path / name).touch()
+    timeline.append("a", 2, "https://cdn.test/x/a")
+    timeline.append("b", 2)
+    assert "\nhttps://cdn.test/x/a\n" in timeline.render()
+    assert "\nb\n" in timeline.render()
+    assert timeline.path("a") is None and timeline.path("b") == tmp_path / "b"
+    timeline.append("c", 2, "https://cdn.test/x/c")
+    timeline.append("d", 2, "https://cdn.test/x/d")
+    assert timeline.path("a") is None and timeline.path("b") == tmp_path / "b"
+    timeline.clear()
+    assert not (tmp_path / "b").exists()
+    assert (tmp_path / "a").exists() and (tmp_path / "c").exists()
+
+
+def test_timeline_evicts_local_segment_after_remote_ones(tmp_path):
+    timeline = Timeline(tmp_path, size=1, retained=2, target=2)
+    timeline.begin_run()
+    (tmp_path / "a").touch()
+    timeline.append("a", 2)
+    for name in ("b", "c", "d"):
+        timeline.append(name, 2, f"https://cdn.test/{name}")
+    assert not (tmp_path / "a").exists() and timeline.path("a") is None
