@@ -21,6 +21,10 @@
           </div>
         </div>
         <div class="controls">
+          <div id="seek-bar" class="seek" hidden>
+            <input id="seek" type="range" min="0" max="0" step="any" value="0" aria-label="Seek">
+            <span id="behind" class="behind"></span>
+          </div>
           <button id="pause" class="icon" type="button" aria-label="Play" title="Play">
             <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg>
             <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>

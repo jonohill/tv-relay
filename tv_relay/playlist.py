@@ -8,6 +8,8 @@ class Segment:
     name: str
     duration: float
     discontinuity: bool = False
+    uri: str | None = None
+    """Absolute URL of a copy stored elsewhere. None means the relay serves it."""
 
 
 def parse_segments(text: str) -> list[tuple[str, float]]:
@@ -45,8 +47,8 @@ class Timeline:
     def begin_run(self) -> None:
         self._break_pending = self._started
 
-    def append(self, name: str, duration: float) -> None:
-        self._listed.append(Segment(name, duration, self._break_pending))
+    def append(self, name: str, duration: float, uri: str | None = None) -> None:
+        self._listed.append(Segment(name, duration, self._break_pending, uri))
         self._started = True
         self._break_pending = False
         # HLS requires every EXTINF, rounded, to be at most the target duration.
@@ -64,7 +66,9 @@ class Timeline:
         self._unlisted.clear()
 
     def path(self, name: str) -> Path | None:
-        if any(s.name == name for s in (*self._listed, *self._unlisted)):
+        """Return the local file for a segment the relay serves, or None."""
+        segments = (*self._listed, *self._unlisted)
+        if any(s.name == name and s.uri is None for s in segments):
             return self._dir / name
         return None
 
@@ -79,7 +83,7 @@ class Timeline:
         for segment in self._listed:
             if segment.discontinuity:
                 lines.append("#EXT-X-DISCONTINUITY")
-            lines += [f"#EXTINF:{segment.duration:.6f},", segment.name]
+            lines += [f"#EXTINF:{segment.duration:.6f},", segment.uri or segment.name]
         return "\n".join(lines) + "\n"
 
     def _unlist(self) -> None:
@@ -89,4 +93,5 @@ class Timeline:
         self._unlisted.append(segment)
 
     def _delete(self, segment: Segment) -> None:
-        (self._dir / segment.name).unlink(missing_ok=True)
+        if segment.uri is None:
+            (self._dir / segment.name).unlink(missing_ok=True)

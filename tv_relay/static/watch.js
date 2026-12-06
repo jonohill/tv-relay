@@ -3,8 +3,11 @@ import { fetchChannels, logoImage } from "./channels.js";
 const RETRY_DELAY_MS = 3000;
 const MAX_FAILURES = 5;
 const MEDIA_RECOVERY_INTERVAL_MS = 10_000;
-// Must be shorter than the playlist, or the next segment is gone on resume.
-const MAX_RESUMABLE_PAUSE_MS = 20_000;
+// About 3 segments. On resume, the player must fetch the next segment before the
+// playlist drops it, so loading stops while the paused position is this far from
+// the playlist start.
+const RESUME_MARGIN_S = 6;
+const TICK_MS = 1000;
 const LIVE_TOLERANCE_S = 6;
 const CONTROLS_IDLE_MS = 3000;
 const NATIVE_LIVE_DELAY_S = 10;
@@ -27,7 +30,9 @@ let failures = 0;
 let retryTimer;
 let idleTimer;
 let suppressClick = false;
-let pausedAt = null;
+let loadStopped = false;
+let dragging = false;
+let pausedWindowStart = null;
 let lastMediaRecovery = -Infinity;
 let cast = null;
 let casting = false;
@@ -56,6 +61,8 @@ async function tune() {
 function stop() {
   attempt++;
   clearTimeout(retryTimer);
+  loadStopped = false;
+  dragging = false;
   hls?.destroy();
   hls = null;
 }
@@ -64,7 +71,6 @@ async function start() {
   stop();
   if (casting) return;
   const current = attempt;
-  pausedAt = null;
   showStatus("Tuning...");
   let url;
   try {
@@ -76,7 +82,8 @@ async function start() {
   }
   if (current !== attempt) return;
   if (!useNativeHls && Hls.isSupported()) {
-    hls = new Hls();
+    // Makes video.seekable cover the playlist window, as native HLS does.
+    hls = new Hls({ liveDurationInfinity: true });
     hls.on(Hls.Events.ERROR, onHlsError);
     hls.loadSource(url);
     hls.attachMedia(video);
@@ -149,12 +156,51 @@ function goLive() {
     return;
   }
   const position = livePosition();
-  // Loading stops while paused, so the known live position is out of date.
-  if (video.paused || position === null) {
+  // Once loading stops, the known live position is out of date.
+  if (loadStopped || position === null) {
     retry();
-  } else if (position > video.currentTime) {
-    video.currentTime = position;
+    return;
   }
+  if (position > video.currentTime) video.currentTime = position;
+  if (video.paused) play();
+}
+
+function seekRange() {
+  const { seekable } = video;
+  const end = livePosition();
+  if (casting || loadStopped || !seekable.length || end === null) return null;
+  const start = seekable.start(0);
+  return end > start ? { start, end } : null;
+}
+
+function formatBehind(seconds) {
+  const total = Math.round(seconds);
+  return `-${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+function updateSeek() {
+  const range = seekRange();
+  $("seek-bar").hidden = range === null;
+  if (!range) return;
+  const seek = $("seek");
+  if (!dragging) {
+    seek.min = range.start;
+    seek.max = range.end;
+    seek.value = Math.min(video.currentTime, range.end);
+  }
+  const behind = range.end - Number(seek.value);
+  $("behind").textContent = behind >= LIVE_TOLERANCE_S ? formatBehind(behind) : "";
+}
+
+function onSeekInput() {
+  dragging = true;
+  updateSeek();
+}
+
+function onSeekChange() {
+  dragging = false;
+  video.currentTime = Number($("seek").value);
+  updateSeek();
 }
 
 function setToggle(button, isOn, label) {
@@ -199,6 +245,7 @@ function updateControls() {
   const live = isLive();
   $("live").classList.toggle("is-live", live);
   $("live").textContent = live ? "Live" : "Go live";
+  updateSeek();
 }
 
 function onCastChange(controller) {
@@ -218,25 +265,40 @@ function onCastChange(controller) {
   updateControls();
 }
 
-function onPause() {
-  if (!video.paused) return;
-  pausedAt = performance.now();
-  // Polling would keep the channel's ffmpeg running.
+// Polling keeps the channel's ffmpeg running, which is only worth it while the
+// paused position can still be resumed.
+// With hls.js, video.seekable also covers the buffer, which can reach back past
+// the playlist.
+function playlistStart() {
+  if (hls) return hls.latestLevelDetails?.fragmentStart ?? null;
+  const { seekable } = video;
+  return seekable.length ? seekable.start(0) : null;
+}
+
+function stopLoadingIfExpired() {
+  const windowStart = playlistStart();
+  if (!video.paused || windowStart === null) {
+    pausedWindowStart = null;
+    return;
+  }
+  pausedWindowStart ??= windowStart;
+  // The playlist start stays put until the playlist is full, and until then no
+  // position leaves it.
+  if (loadStopped || windowStart === pausedWindowStart) return;
+  if (video.currentTime - windowStart > RESUME_MARGIN_S) return;
+  loadStopped = true;
   hls?.stopLoad();
 }
 
-function onPlay() {
-  if (pausedAt === null) return;
-  const elapsed = performance.now() - pausedAt;
-  pausedAt = null;
-  if (elapsed > MAX_RESUMABLE_PAUSE_MS || (hls && !hls.levels.length)) {
-    start();
-  } else {
-    hls?.startLoad();
-  }
+function tick() {
+  updateSeek();
+  stopLoadingIfExpired();
 }
 
-video.addEventListener("pause", onPause);
+function onPlay() {
+  if (loadStopped) start();
+}
+
 video.addEventListener("play", onPlay);
 video.addEventListener("playing", () => {
   failures = 0;
@@ -280,6 +342,16 @@ if (hasAirPlay) {
   $("airplay").addEventListener("click", () => video.webkitShowPlaybackTargetPicker());
 }
 $("live").addEventListener("click", goLive);
+$("seek").addEventListener("input", onSeekInput);
+$("seek").addEventListener("change", onSeekChange);
+// A drag released at its starting value fires no change event.
+for (const event of ["pointerup", "pointercancel", "blur"]) {
+  $("seek").addEventListener(event, () => {
+    dragging = false;
+  });
+}
+// timeupdate stops while paused, but the playlist keeps moving.
+setInterval(tick, TICK_MS);
 $("retry").addEventListener("click", retry);
 stage.addEventListener("pointermove", wakeControls);
 stage.addEventListener("keydown", wakeControls);

@@ -1,12 +1,22 @@
 from pathlib import Path
+from typing import Self
 
+from pydantic import HttpUrl, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_S3_REQUIRED = (
+    "s3_endpoint",
+    "s3_access_key_id",
+    "s3_secret_access_key",
+    "s3_bucket",
+    "s3_public_url",
+)
 
 
 class Settings(BaseSettings):
     """Durations are in seconds."""
 
-    model_config = SettingsConfigDict(env_prefix="TV_RELAY_")
+    model_config = SettingsConfigDict(env_prefix="TV_RELAY_", env_ignore_empty=True)
 
     base_url: str = "http://localhost:8000"
     """Public URL of this server, used to build stream URLs."""
@@ -55,3 +65,43 @@ class Settings(BaseSettings):
     """Maximum delay between restarts."""
     poll_interval: float = 0.2
     """Interval between checks for new segments."""
+
+    s3_endpoint: HttpUrl | None = None
+    """Endpoint of S3-compatible storage for segments, such as
+    `https://<account>.r2.cloudflarestorage.com` for Cloudflare R2.
+
+    Segments are uploaded there when all of `s3_endpoint`, `s3_access_key_id`,
+    `s3_secret_access_key`, `s3_bucket` and `s3_public_url` are set, and served
+    from the relay when none are. Uploads use path-style URLs and
+    `UNSIGNED-PAYLOAD`, so the storage must accept both.
+    """
+    s3_region: str = "auto"
+    """Signing region. `auto` suits Cloudflare R2. AWS needs the bucket's region."""
+    s3_access_key_id: str | None = None
+    """Access key ID of credentials that can write objects to the bucket."""
+    s3_secret_access_key: SecretStr | None = None
+    """Secret access key of the credentials."""
+    s3_bucket: str | None = None
+    """Bucket for segments. Needs a lifecycle rule that deletes old objects."""
+    s3_public_url: HttpUrl | None = None
+    """Public base URL of the bucket, such as its custom domain.
+
+    Players fetch segments from it cross-origin, so the bucket needs a CORS rule
+    allowing GET.
+    """
+    s3_upload_timeout: float = 1.5
+    """Maximum upload time. A slower segment is served from the relay instead."""
+    s3_retry_interval: float = 60
+    """Time after a failed upload during which segments are served from the relay."""
+
+    @property
+    def s3_enabled(self) -> bool:
+        return self.s3_endpoint is not None
+
+    @model_validator(mode="after")
+    def _check_s3(self) -> Self:
+        missing = [name for name in _S3_REQUIRED if getattr(self, name) is None]
+        if missing and len(missing) < len(_S3_REQUIRED):
+            names = ", ".join(f"TV_RELAY_{name.upper()}" for name in missing)
+            raise ValueError(f"S3 storage is partly configured. Also set {names}.")
+        return self
