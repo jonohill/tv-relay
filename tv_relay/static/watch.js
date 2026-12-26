@@ -1,4 +1,5 @@
 import { fetchChannels, logoImage } from "./channels.js";
+import { init as initCode } from "./code.js";
 
 const RETRY_DELAY_MS = 3000;
 const MAX_FAILURES = 5;
@@ -377,6 +378,7 @@ window.addEventListener("pageshow", (e) => {
   if (e.persisted) start();
 });
 
+initCode({ button: $("show-code"), slug });
 showChannel().catch(() => {});
 start();
 // The Cast sender SDK only works in Chrome on a secure origin.

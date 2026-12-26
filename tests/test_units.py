@@ -3,6 +3,7 @@ import pytest
 from tv_relay.ffmpeg import fatal_reason
 from tv_relay.playlist import Timeline, parse_segments
 from tv_relay.sessions import SessionStore
+from tv_relay.shortcodes import ShortCodes, TooManyFailures
 
 
 def test_session_expiry_slides():
@@ -15,6 +16,50 @@ def test_session_expiry_slides():
     assert store.poll(token) == "a"
     now = 29
     assert store.poll(token) is None
+
+
+def test_short_code_rotates_and_previous_keeps_working():
+    now = 0.0
+    codes = ShortCodes(60, 5, clock=lambda: now)
+    first, rotates_in = codes.issue("a")
+    assert len(first) == 6 and first.isdecimal() and rotates_in == 60
+    assert codes.issue("b")[0] != first
+    now = 45
+    assert codes.issue("a") == (first, 15)
+    now = 60
+    second, _ = codes.issue("a")
+    assert second != first
+    now = 119
+    assert codes.lookup(first) == codes.lookup(second) == "a"
+    now = 120
+    assert codes.lookup(first) is None and codes.lookup(second) == "a"
+
+
+def test_short_code_failure_limit():
+    now = 0.0
+    codes = ShortCodes(600, 2, clock=lambda: now)
+    code, _ = codes.issue("a")
+    wrong = f"{(int(code) + 1) % 10**6:06d}"
+    for malformed in ("", "12345", "1234567", "favicon", "\u0661" * 6):
+        assert codes.lookup(malformed) is None
+    assert codes.lookup(wrong) is None
+    now = 10
+    assert codes.lookup(wrong) is None
+    now = 15
+    for attempt in (code, wrong):
+        with pytest.raises(TooManyFailures) as e:
+            codes.lookup(attempt)
+        assert e.value.retry_after == 45
+    now = 60
+    assert codes.lookup(code) == "a"
+
+
+def test_short_code_retry_after_is_positive():
+    now = 4.0 + 2**-50
+    codes = ShortCodes(600, 1, clock=lambda: now)
+    assert codes.lookup("000000") is None
+    now = 64.0
+    assert codes.lookup("000000") is None
 
 
 def test_parse_ignores_incomplete_entry():

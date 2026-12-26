@@ -40,6 +40,9 @@
           <button id="cast" class="icon" type="button" aria-label="Cast" title="Cast" hidden>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 18v3h3a3 3 0 0 0-3-3zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10zm20-7H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2z"/></svg>
           </button>
+          <button id="show-code" class="icon" type="button" aria-label="Play on another device" title="Play on another device">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M3 5h18v12H3zM8 21h8"/></svg>
+          </button>
           <button id="fullscreen" class="icon" type="button" aria-label="Full screen" title="Full screen">
             <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M3 9V3h6M21 9V3h-6M3 15v6h6M21 15v6h-6"/></svg>
             <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M9 3v6H3M15 3v6h6M9 21v-6H3M15 21v-6h6"/></svg>
@@ -50,6 +53,13 @@
         <div id="logo" class="logo"></div>
         <h1 id="name"></h1>
       </div>
+      <dialog id="code" class="code" aria-labelledby="code-title">
+        <h2 id="code-title">Play on another device</h2>
+        <p>Open this address in a player such as VLC.</p>
+        <p class="code-url" role="status"><span id="code-base"></span><strong id="code-digits"></strong></p>
+        <p id="code-status" class="code-status">Getting a code...</p>
+        <form method="dialog"><button>Close</button></form>
+      </dialog>
     </main>
   </body>
 </html>

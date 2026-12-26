@@ -1,12 +1,13 @@
 import asyncio
 import fcntl
+import math
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -16,6 +17,7 @@ from .proxy import UpstreamProxy
 from .relay import ChannelError, ChannelRelay
 from .s3 import S3Uploader
 from .sessions import SessionStore
+from .shortcodes import ShortCodes, TooManyFailures
 
 _STATIC = Path(__file__).parent / "static"
 
@@ -30,6 +32,12 @@ class TuneOut(BaseModel):
     url: str
 
 
+class CodeOut(BaseModel):
+    url: str
+    rotates_in: float
+    """Seconds until a new code replaces this one."""
+
+
 def create_app(
     settings: Settings | None = None, channels: Sequence[Channel] | None = None
 ) -> FastAPI:
@@ -40,6 +48,8 @@ def create_app(
     uploader = S3Uploader(settings) if settings.s3_enabled else None
     relays = {c.slug: ChannelRelay(c, settings, proxy, uploader) for c in channels}
     sessions = SessionStore(settings.session_ttl)
+    codes = ShortCodes(settings.short_code_rotation, settings.short_code_max_failures)
+    base_url = settings.base_url.rstrip("/")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -79,6 +89,10 @@ def create_app(
         relay.poll()
         return relay
 
+    def open_session(slug: str) -> str:
+        relays[slug].tune()
+        return f"{base_url}/stream/{sessions.create(slug)}/index.m3u8"
+
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
     @app.get("/", include_in_schema=False)
@@ -97,12 +111,29 @@ def create_app(
 
     @app.post("/channels/{slug}/tune", status_code=201)
     async def tune(slug: str) -> TuneOut:
-        relay = relays.get(slug)
-        if relay is None:
+        if slug not in relays:
             raise HTTPException(404, "unknown channel")
-        relay.tune()
-        base = settings.base_url.rstrip("/")
-        return TuneOut(url=f"{base}/stream/{sessions.create(slug)}/index.m3u8")
+        return TuneOut(url=open_session(slug))
+
+    @app.post("/channels/{slug}/code")
+    async def short_code(slug: str) -> CodeOut:
+        if slug not in relays:
+            raise HTTPException(404, "unknown channel")
+        code, rotates_in = codes.issue(slug)
+        return CodeOut(url=f"{base_url}/s/{code}", rotates_in=rotates_in)
+
+    @app.get("/s/{code}")
+    async def follow_code(code: str) -> RedirectResponse:
+        try:
+            slug = codes.lookup(code)
+        except TooManyFailures as e:
+            headers = {"Retry-After": str(math.ceil(e.retry_after))}
+            raise HTTPException(429, str(e), headers) from e
+        if slug is None:
+            raise HTTPException(404, "unknown or expired code")
+        return RedirectResponse(
+            open_session(slug), 302, headers={"Cache-Control": "no-store"}
+        )
 
     @app.get("/stream/{token}/index.m3u8")
     async def playlist(token: str) -> Response:

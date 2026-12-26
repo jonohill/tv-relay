@@ -147,6 +147,24 @@ async def test_pages(tmp_path, upstream):
         assert not upstream[1]
 
 
+async def test_short_code_redirects_to_stream(tmp_path, upstream):
+    async with running(tmp_path, upstream[0], short_code_max_failures=1) as client:
+        code_path = "http://test/channels/{}/code"
+        assert (await client.post(code_path.format("nope"))).status_code == 404
+        r = await client.post(code_path.format("ts"))
+        assert r.status_code == 200 and 0 < r.json()["rotates_in"] <= 60
+        url = r.json()["url"]
+        assert re.fullmatch(r"http://test/s/\d{6}", url)
+        assert not upstream[1]
+        r = await client.get(url)
+        assert r.status_code == 302 and r.headers["cache-control"] == "no-store"
+        assert (await client.get(r.headers["location"])).status_code == 200
+        wrong = f"http://test/s/{(int(url[-6:]) + 1) % 10**6:06d}"
+        assert (await client.get(wrong)).status_code == 404
+        r = await client.get(url)
+        assert r.status_code == 429 and 0 < int(r.headers["retry-after"]) <= 60
+
+
 async def test_sessions_share_process(tmp_path, upstream):
     async with running(tmp_path, upstream[0]) as client:
         urls = [await tune(client, "ts") for _ in range(3)]

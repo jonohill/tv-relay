@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Self
 
-from pydantic import HttpUrl, SecretStr, model_validator
+from pydantic import HttpUrl, PositiveFloat, PositiveInt, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _S3_REQUIRED = (
@@ -29,6 +29,15 @@ class Settings(BaseSettings):
 
     session_ttl: float = 30 * 60
     """Time after its last poll that a session expires."""
+    short_code_rotation: PositiveFloat = 60
+    """Time until a channel's short code is replaced. The previous code keeps
+    working for one more rotation.
+
+    A proxy that adds authentication must let `/s/` and `/stream/` through.
+    """
+    short_code_max_failures: PositiveInt = 20
+    """Failed short code lookups per minute, across all clients, before every
+    lookup is refused."""
     channel_idle_timeout: float = 5 * 60
     """Time after a channel's last poll that its ffmpeg stops."""
     playlist_wait: float = 10
