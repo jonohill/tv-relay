@@ -12,6 +12,7 @@ const TICK_MS = 1000;
 const LIVE_TOLERANCE_S = 6;
 const CONTROLS_IDLE_MS = 3000;
 const NATIVE_LIVE_DELAY_S = 10;
+const AUDIO_ONLY_KEY = "audioOnly";
 
 const Hls = window.Hls;
 const slug = location.pathname.split("/").pop();
@@ -37,6 +38,24 @@ let pausedWindowStart = null;
 let lastMediaRecovery = -Infinity;
 let cast = null;
 let casting = false;
+let audioOnly = loadAudioOnly();
+
+// Storage throws if the browser blocks site data.
+function loadAudioOnly() {
+  try {
+    return localStorage.getItem(AUDIO_ONLY_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function saveAudioOnly() {
+  try {
+    localStorage.setItem(AUDIO_ONLY_KEY, String(audioOnly));
+  } catch {
+    // The choice still applies until the page closes.
+  }
+}
 
 function showStatus(text, canRetry = false) {
   $("overlay").hidden = !text;
@@ -49,14 +68,26 @@ async function showChannel() {
   if (!info) return;
   document.title = info.name;
   $("name").textContent = info.name;
-  const logo = $("logo");
-  logo.append(logoImage(info, "", () => logo.remove()));
+  for (const logo of [$("logo"), $("artwork-logo")]) {
+    logo.append(logoImage(info, "", () => logo.remove()));
+  }
 }
 
+class NoAudioError extends Error {
+  userMessage = "This channel has no audio-only stream.";
+}
+
+/** Return a stream URL for the current mode. */
 async function tune() {
+  const wantsAudio = audioOnly;
   const response = await fetch(`/channels/${slug}/tune`, { method: "POST" });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return (await response.json()).url;
+  const { url, audio_url } = await response.json();
+  if (!wantsAudio) return url;
+  // Players don't all report the status that says the channel has no audio.
+  const playlist = await fetch(new URL(audio_url).pathname);
+  if (playlist.status === 404) throw new NoAudioError();
+  return audio_url;
 }
 
 function stop() {
@@ -77,8 +108,16 @@ async function start() {
   try {
     // The configured base URL can differ from the address this page was opened on.
     url = new URL(await tune()).pathname;
-  } catch {
-    if (current === attempt) fail();
+  } catch (e) {
+    if (current !== attempt) return;
+    if (!(e instanceof NoAudioError)) {
+      fail();
+      return;
+    }
+    // Native HLS would otherwise keep playing the previous stream.
+    video.removeAttribute("src");
+    video.load();
+    showStatus(e.userMessage, true);
     return;
   }
   if (current !== attempt) return;
@@ -210,6 +249,20 @@ function setToggle(button, isOn, label) {
   button.title = label;
 }
 
+function updateMode() {
+  setToggle($("audio-only"), audioOnly, audioOnly ? "Show video" : "Audio only");
+  $("artwork").hidden = !audioOnly;
+  $("fullscreen").hidden = casting || audioOnly || !canFullscreen;
+}
+
+function toggleAudioOnly() {
+  audioOnly = !audioOnly;
+  saveAudioOnly();
+  if (audioOnly && document.fullscreenElement) document.exitFullscreen();
+  updateMode();
+  retry();
+}
+
 function toggleFullscreen() {
   if (document.fullscreenElement) {
     document.exitFullscreen();
@@ -262,7 +315,7 @@ function onCastChange(controller) {
     failures = 0;
     start();
   }
-  $("fullscreen").hidden = casting || !canFullscreen;
+  updateMode();
   updateControls();
 }
 
@@ -326,7 +379,7 @@ $("mute").addEventListener("click", () => {
   if (casting) cast.toggleMute();
   else video.muted = !video.muted;
 });
-$("fullscreen").hidden = !canFullscreen;
+$("audio-only").addEventListener("click", toggleAudioOnly);
 $("fullscreen").addEventListener("click", toggleFullscreen);
 document.addEventListener("fullscreenchange", () => {
   wakeControls();
@@ -378,7 +431,8 @@ window.addEventListener("pageshow", (e) => {
   if (e.persisted) start();
 });
 
-initCode({ button: $("show-code"), slug });
+updateMode();
+initCode({ button: $("show-code"), slug, isAudioOnly: () => audioOnly });
 showChannel().catch(() => {});
 start();
 // The Cast sender SDK only works in Chrome on a secure origin.

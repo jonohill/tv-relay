@@ -7,11 +7,12 @@ import signal
 import subprocess
 import time
 from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .channels import Channel
 from .config import Settings
-from .ffmpeg import build_command, fatal_reason
+from .ffmpeg import HlsOutput, build_command, fatal_reason, missing_stream
 from .playlist import Timeline, parse_segments
 from .proxy import Kind, UpstreamProxy
 from .s3 import S3Uploader, UploadError
@@ -19,11 +20,26 @@ from .upstream import resolve_input
 
 log = logging.getLogger("uvicorn.error")
 
-_RUN_FILE = re.compile(r"run\d+(-\d+\.ts|\.m3u8)(\.tmp)?")
+_RUN_FILE = re.compile(r"run\d+(-audio)?(-\d+\.ts|\.m3u8)(\.tmp)?")
 
 
 class ChannelError(Exception):
     """A fatal channel error. The message is safe to show to clients."""
+
+
+class NoAudioError(Exception):
+    """The channel is working, but has no audio to serve on its own."""
+
+
+@dataclass
+class _RunOutput:
+    """One playlist that an ffmpeg run writes, and the timeline it feeds."""
+
+    files: HlsOutput
+    timeline: Timeline
+    upload: bool
+    seen: set[str] = field(default_factory=set)
+    modified: int | None = None
 
 
 class ChannelRelay:
@@ -40,18 +56,24 @@ class ChannelRelay:
         self._uploader = uploader
         self._dir = (settings.segment_dir / channel.slug).resolve()
         self._pid_file = self._dir / "ffmpeg.pid"
-        self._timeline = Timeline(
-            self._dir,
-            settings.playlist_size,
-            settings.retained_segments,
-            settings.segment_time,
-        )
+        self._main = self._new_timeline()
+        # Audio is cut at different times to video, so it needs its own timeline.
+        self._audio = self._new_timeline()
+        self._has_audio = True
         self._task: asyncio.Task | None = None
         self._changed = asyncio.Condition()
         self._error: str | None = None
         self._last_poll = 0.0
         self._run = 0
         self._key_prefix = ""
+
+    def _new_timeline(self) -> Timeline:
+        return Timeline(
+            self._dir,
+            self._settings.playlist_size,
+            self._settings.retained_segments,
+            self._settings.segment_time,
+        )
 
     def prepare(self) -> None:
         """Remove processes and files left by a previous server."""
@@ -69,30 +91,42 @@ class ChannelRelay:
     def poll(self) -> None:
         self._last_poll = time.monotonic()
         if self._error is None and (self._task is None or self._task.done()):
+            self._has_audio = True
             self._task = asyncio.create_task(self._supervise())
 
-    async def playlist(self) -> str | None:
+    async def playlist(self, audio_only: bool = False) -> str | None:
         """Return the playlist, or None if no segment arrives in time."""
+        timeline = self._audio if audio_only else self._main
         try:
             async with asyncio.timeout(self._settings.playlist_wait):
                 async with self._changed:
                     await self._changed.wait_for(
-                        lambda: self._timeline.ready or self._error is not None
+                        lambda: (
+                            timeline.ready
+                            or self._error is not None
+                            or (audio_only and not self._has_audio)
+                        )
                     )
         except TimeoutError:
             return None
         if self._error is not None:
             raise ChannelError(self._error)
-        return self._timeline.render() if self._timeline.ready else None
+        if audio_only and not self._has_audio:
+            raise NoAudioError("channel has no audio")
+        return timeline.render() if timeline.ready else None
 
     def segment(self, name: str) -> Path | None:
-        return self._timeline.path(name)
+        return self._main.path(name) or self._audio.path(name)
 
     async def close(self) -> None:
         if self._task:
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
-        self._timeline.clear()
+        self._clear()
+
+    def _clear(self) -> None:
+        self._main.clear()
+        self._audio.clear()
 
     @property
     def _idle(self) -> bool:
@@ -108,7 +142,7 @@ class ChannelRelay:
         except Exception:
             log.exception("%s: supervisor failed", self.channel.slug)
             self._error = "internal error"
-        self._timeline.clear()
+        self._clear()
         if self._error is not None:
             await self._notify()
 
@@ -118,8 +152,15 @@ class ChannelRelay:
             produced, stderr = await self._run_once()
             if self._idle:
                 continue
+            if not produced and self._has_audio and missing_stream(stderr):
+                log.info("%s: no audio, so no audio-only stream", self.channel.slug)
+                self._has_audio = False
+                await self._notify()
+                continue
             if produced:
                 failures = 0
+                # A probe can miss audio, so look for it again.
+                self._has_audio = True
             else:
                 if reason := fatal_reason(stderr):
                     raise ChannelError(reason)
@@ -151,10 +192,14 @@ class ChannelRelay:
         self._run += 1
         # Run numbers restart with the server, and uploaded keys must never repeat.
         self._key_prefix = f"{self.channel.slug}/{secrets.token_urlsafe(16)}"
-        self._timeline.begin_run()
-        playlist = self._dir / f"run{self._run}.m3u8"
-        pattern = self._dir / f"run{self._run}-%d.ts"
-        command = build_command(self._settings, self.channel, url, playlist, pattern)
+        main = self._begin_output(self._main, f"run{self._run}", upload=True)
+        audio = None
+        if self._has_audio:
+            name = f"run{self._run}-audio"
+            audio = self._begin_output(self._audio, name, upload=False)
+        command = build_command(
+            self._settings, self.channel, url, main.files, audio and audio.files
+        )
         try:
             process = await asyncio.create_subprocess_exec(
                 *command,
@@ -170,47 +215,67 @@ class ChannelRelay:
 
         stderr: deque[str] = deque(maxlen=50)
         drain = asyncio.create_task(self._drain(process.stderr, stderr))
-        seen: set[str] = set()
         try:
             self._pid_file.write_text(str(process.pid))
             log.info("%s: started ffmpeg pid %d", self.channel.slug, process.pid)
-            await self._watch(process, playlist, seen)
+            await self._watch(process, main, audio)
             await self._stop(process)
             await drain
-            await self._collect(playlist, seen)
+            if audio:
+                await self._collect(audio)
+            await self._collect(main)
         finally:
             await self._stop(process)
             drain.cancel()
             self._pid_file.unlink(missing_ok=True)
             self._remove_unused(self._run)
         log.info("%s: ffmpeg exited %s", self.channel.slug, process.returncode)
-        return bool(seen), list(stderr)
+        return bool(main.seen), list(stderr)
+
+    def _begin_output(self, timeline: Timeline, name: str, upload: bool) -> _RunOutput:
+        timeline.begin_run()
+        files = HlsOutput(self._dir / f"{name}.m3u8", self._dir / f"{name}-%d.ts")
+        return _RunOutput(files, timeline, upload)
 
     async def _watch(
-        self, process: asyncio.subprocess.Process, playlist: Path, seen: set[str]
+        self,
+        process: asyncio.subprocess.Process,
+        main: _RunOutput,
+        audio: _RunOutput | None,
     ) -> None:
         last_segment = time.monotonic()
-        modified = None
         while process.returncode is None and not self._idle:
-            mtime = playlist.stat().st_mtime_ns if playlist.exists() else None
-            if mtime != modified:
-                modified = mtime
-                if await self._collect(playlist, seen):
-                    last_segment = time.monotonic()
+            # Audio goes first because collecting the main output can wait on uploads.
+            if audio:
+                await self._collect_if_modified(audio)
+            if await self._collect_if_modified(main):
+                last_segment = time.monotonic()
             if time.monotonic() - last_segment > self._settings.stall_timeout:
                 log.warning("%s: ffmpeg stalled", self.channel.slug)
                 return
             await asyncio.sleep(self._settings.poll_interval)
 
-    async def _collect(self, playlist: Path, seen: set[str]) -> bool:
+    async def _collect_if_modified(self, output: _RunOutput) -> bool:
+        playlist = output.files.playlist
+        mtime = playlist.stat().st_mtime_ns if playlist.exists() else None
+        if mtime == output.modified:
+            return False
+        output.modified = mtime
+        return await self._collect(output)
+
+    async def _collect(self, output: _RunOutput) -> bool:
+        """Add new segments to the output's timeline. Return whether there were any."""
         try:
-            entries = parse_segments(playlist.read_text())
+            entries = parse_segments(output.files.playlist.read_text())
         except FileNotFoundError:
             return False
-        fresh = [(name, duration) for name, duration in entries if name not in seen]
+        fresh = [
+            (name, duration) for name, duration in entries if name not in output.seen
+        ]
         for name, duration in fresh:
-            seen.add(name)
-            self._timeline.append(name, duration, await self._upload(name))
+            output.seen.add(name)
+            uri = await self._upload(name) if output.upload else None
+            output.timeline.append(name, duration, uri)
             await self._notify()
         return bool(fresh)
 
@@ -228,9 +293,9 @@ class ChannelRelay:
         return uri
 
     def _remove_unused(self, run: int) -> None:
-        """Remove a run's playlist and any segments that never reached the timeline."""
+        """Remove a run's playlist and any segments that never reached a timeline."""
         for path in self._dir.glob(f"run{run}[.-]*"):
-            if self._timeline.path(path.name) is None:
+            if self.segment(path.name) is None:
                 path.unlink(missing_ok=True)
 
     async def _notify(self) -> None:

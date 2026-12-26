@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from .channels import Channel, load_channels
 from .config import Settings
 from .proxy import UpstreamProxy
-from .relay import ChannelError, ChannelRelay
+from .relay import ChannelError, ChannelRelay, NoAudioError
 from .s3 import S3Uploader
 from .sessions import SessionStore
 from .shortcodes import ShortCodes, TooManyFailures
@@ -30,10 +30,13 @@ class ChannelOut(BaseModel):
 
 class TuneOut(BaseModel):
     url: str
+    audio_url: str
+    """Audio-only stream. Responds with 404 if the channel has no audio."""
 
 
 class CodeOut(BaseModel):
     url: str
+    audio_url: str
     rotates_in: float
     """Seconds until a new code replaces this one."""
 
@@ -89,9 +92,39 @@ def create_app(
         relay.poll()
         return relay
 
-    def open_session(slug: str) -> str:
+    def open_session(slug: str) -> TuneOut:
         relays[slug].tune()
-        return f"{base_url}/stream/{sessions.create(slug)}/index.m3u8"
+        stream = f"{base_url}/stream/{sessions.create(slug)}"
+        return TuneOut(url=f"{stream}/index.m3u8", audio_url=f"{stream}/audio.m3u8")
+
+    def follow_code(code: str) -> TuneOut:
+        try:
+            slug = codes.lookup(code)
+        except TooManyFailures as e:
+            headers = {"Retry-After": str(math.ceil(e.retry_after))}
+            raise HTTPException(429, str(e), headers) from e
+        if slug is None:
+            raise HTTPException(404, "unknown or expired code")
+        return open_session(slug)
+
+    def redirect(url: str) -> RedirectResponse:
+        return RedirectResponse(url, 302, headers={"Cache-Control": "no-store"})
+
+    async def render_playlist(token: str, audio_only: bool) -> Response:
+        relay = poll(token)
+        try:
+            text = await relay.playlist(audio_only)
+        except NoAudioError as e:
+            raise HTTPException(404, str(e)) from e
+        except ChannelError as e:
+            raise HTTPException(502, str(e)) from e
+        if text is None:
+            raise HTTPException(503, "stream not ready", {"Retry-After": "2"})
+        return Response(
+            text,
+            media_type="application/vnd.apple.mpegurl",
+            headers={"Cache-Control": "no-store"},
+        )
 
     app.mount("/static", StaticFiles(directory=_STATIC), name="static")
 
@@ -113,42 +146,31 @@ def create_app(
     async def tune(slug: str) -> TuneOut:
         if slug not in relays:
             raise HTTPException(404, "unknown channel")
-        return TuneOut(url=open_session(slug))
+        return open_session(slug)
 
     @app.post("/channels/{slug}/code")
     async def short_code(slug: str) -> CodeOut:
         if slug not in relays:
             raise HTTPException(404, "unknown channel")
         code, rotates_in = codes.issue(slug)
-        return CodeOut(url=f"{base_url}/s/{code}", rotates_in=rotates_in)
+        url = f"{base_url}/s/{code}"
+        return CodeOut(url=url, audio_url=f"{url}/audio", rotates_in=rotates_in)
 
     @app.get("/s/{code}")
-    async def follow_code(code: str) -> RedirectResponse:
-        try:
-            slug = codes.lookup(code)
-        except TooManyFailures as e:
-            headers = {"Retry-After": str(math.ceil(e.retry_after))}
-            raise HTTPException(429, str(e), headers) from e
-        if slug is None:
-            raise HTTPException(404, "unknown or expired code")
-        return RedirectResponse(
-            open_session(slug), 302, headers={"Cache-Control": "no-store"}
-        )
+    async def stream_from_code(code: str) -> RedirectResponse:
+        return redirect(follow_code(code).url)
+
+    @app.get("/s/{code}/audio")
+    async def audio_from_code(code: str) -> RedirectResponse:
+        return redirect(follow_code(code).audio_url)
 
     @app.get("/stream/{token}/index.m3u8")
     async def playlist(token: str) -> Response:
-        relay = poll(token)
-        try:
-            text = await relay.playlist()
-        except ChannelError as e:
-            raise HTTPException(502, str(e)) from e
-        if text is None:
-            raise HTTPException(503, "stream not ready", {"Retry-After": "2"})
-        return Response(
-            text,
-            media_type="application/vnd.apple.mpegurl",
-            headers={"Cache-Control": "no-store"},
-        )
+        return await render_playlist(token, audio_only=False)
+
+    @app.get("/stream/{token}/audio.m3u8")
+    async def audio_playlist(token: str) -> Response:
+        return await render_playlist(token, audio_only=True)
 
     @app.get("/stream/{token}/{name}")
     async def segment(token: str, name: str) -> FileResponse:

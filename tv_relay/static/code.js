@@ -3,18 +3,22 @@ const TICK_MS = 1000;
 
 const $ = (id) => document.getElementById(id);
 
-/** Show a short URL for the channel in a dialog when `button` is clicked. */
-export function init({ button, slug }) {
+/**
+ * Show a short URL for the channel in a dialog when `button` is clicked. It plays
+ * audio only if `isAudioOnly()` is true at the time.
+ */
+export function init({ button, slug, isAudioOnly }) {
   const dialog = $("code");
   let timer;
   let loading = false;
   let shown = false;
   let refreshAt = 0;
 
-  function show(url) {
+  function show(url, suffix = "") {
     const split = url.lastIndexOf("/") + 1;
     $("code-base").textContent = url.slice(0, split);
     $("code-digits").textContent = url.slice(split);
+    $("code-suffix").textContent = suffix;
     shown = url !== "";
   }
 
@@ -24,8 +28,8 @@ export function init({ button, slug }) {
     try {
       const response = await fetch(`/channels/${slug}/code`, { method: "POST" });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const { url, rotates_in } = await response.json();
-      show(url);
+      const { url, audio_url, rotates_in } = await response.json();
+      show(url, isAudioOnly() ? audio_url.slice(url.length) : "");
       refreshAt = Date.now() + rotates_in * 1000;
     } catch {
       show("");

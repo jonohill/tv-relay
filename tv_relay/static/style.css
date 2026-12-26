@@ -118,6 +118,25 @@ nav a:hover {
   height: 100%;
 }
 
+.artwork {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+}
+
+.artwork .logo {
+  width: 50%;
+  border: 0;
+  background: none;
+}
+
+/* Keeps status text over the logo legible. */
+.artwork:has(+ .overlay:not([hidden])) .logo {
+  opacity: 0.2;
+}
+
 .overlay {
   position: absolute;
   inset: 0;
@@ -201,6 +220,7 @@ button:hover {
 }
 
 #airplay.is-on,
+#audio-only.is-on,
 #cast.is-on {
   color: var(--focus);
 }

@@ -33,6 +33,11 @@ def media(tmp_path_factory):
         + ["-hls_list_size", "0", d / "src.m3u8"],
         check=True,
     )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", d / "src.ts", "-c", "copy", "-an"]
+        + [d / "silent.ts"],
+        check=True,
+    )
     (d / "m").mkdir()
     media_lines = (d / "src.m3u8").read_text().splitlines()
     (d / "m" / "v.m3u8").write_text(
@@ -85,7 +90,7 @@ def upstream(media):
 @asynccontextmanager
 async def running(tmp_path, base, **overrides):
     paths = {"ts": "src.ts", "hls": "src.m3u8", "gone": "404", "busy": "503"}
-    paths |= {"hang": "hang", "master": "moved"}
+    paths |= {"hang": "hang", "master": "moved", "silent": "silent.ts"}
     channels = [Channel(s, s, "logo", f"{base}/{p}") for s, p in paths.items()]
     defaults = {"base_url": "http://test", "backoff_initial": 0.05}
     settings = Settings(segment_dir=tmp_path, **defaults | overrides)
@@ -100,6 +105,14 @@ async def tune(client, slug):
     response = await client.post(f"http://test/channels/{slug}/tune")
     assert response.status_code == 201
     return response.json()["url"]
+
+
+def probe(data):
+    """Return the codec and channel count of each stream."""
+    command = ["ffprobe", "-v", "error", "-of", "csv=p=0"]
+    command += ["-show_entries", "stream=codec_name,channels", "-"]
+    result = subprocess.run(command, input=data, capture_output=True, check=True)
+    return set(result.stdout.decode().split())
 
 
 def pid(tmp_path, slug="ts"):
@@ -133,6 +146,33 @@ async def test_tune_and_fetch(tmp_path, upstream, slug):
     assert not list((tmp_path / slug).glob("run*"))
 
 
+@pytest.mark.parametrize(("bitrate", "expected"), [(None, "aac,1"), (32_000, "aac,2")])
+async def test_audio_only(tmp_path, upstream, bitrate, expected):
+    async with running(tmp_path, upstream[0], audio_bitrate=bitrate) as client:
+        tuned = (await client.post("http://test/channels/ts/tune")).json()
+        urls = tuned["url"], tuned["audio_url"]
+        rs = await asyncio.gather(*(client.get(u) for u in urls))
+        assert [r.status_code for r in rs] == [200, 200]
+        # Both streams come from one upstream fetch, after the master playlist check.
+        assert upstream[1] == ["src.ts", "src.ts"]
+        video, audio = [
+            (await client.get(u.rsplit("/", 1)[0] + "/" + entries(r.text)[0])).content
+            for u, r in zip(urls, rs, strict=True)
+        ]
+        assert len(probe(video)) == 2 and probe(audio) == {expected}
+    assert not list((tmp_path / "ts").glob("run*"))
+
+
+async def test_no_audio_leaves_video_working(tmp_path, upstream):
+    async with running(tmp_path, upstream[0], max_failures=1) as client:
+        tuned = (await client.post("http://test/channels/silent/tune")).json()
+        urls = tuned["url"], tuned["audio_url"]
+        video, audio = await asyncio.gather(*(client.get(u) for u in urls))
+        assert video.status_code == 200 and "DISCONTINUITY\n" not in video.text
+        assert audio.status_code == 404
+        assert audio.json()["detail"] == "channel has no audio"
+
+
 async def test_pages(tmp_path, upstream):
     async with running(tmp_path, upstream[0]) as client:
         for path in ("/", "/watch/ts"):
@@ -158,6 +198,11 @@ async def test_short_code_redirects_to_stream(tmp_path, upstream):
         assert not upstream[1]
         r = await client.get(url)
         assert r.status_code == 302 and r.headers["cache-control"] == "no-store"
+        assert (await client.get(r.headers["location"])).status_code == 200
+        audio_url = (await client.post(code_path.format("ts"))).json()["audio_url"]
+        assert audio_url == f"{url}/audio"
+        r = await client.get(audio_url)
+        assert r.status_code == 302 and r.headers["location"].endswith("/audio.m3u8")
         assert (await client.get(r.headers["location"])).status_code == 200
         wrong = f"http://test/s/{(int(url[-6:]) + 1) % 10**6:06d}"
         assert (await client.get(wrong)).status_code == 404
@@ -356,6 +401,9 @@ async def test_uploaded_segments_listed_in_order(tmp_path, upstream, uploader):
         assert not (tmp_path / "ts" / "run1-0.ts").exists()
         local = await client.get(url.replace("index.m3u8", "run1-0.ts"))
         assert local.status_code == 404
+        audio = await client.get(url.replace("index.m3u8", "audio.m3u8"))
+        assert entries(audio.text)[0] == "run1-audio-0.ts"
+        assert not any("audio" in k for k in uploader.keys)
 
 
 @pytest.mark.parametrize("cause", ["failure", "breaker"])

@@ -15,6 +15,9 @@
       <div id="stage" class="stage">
         <div class="player">
           <video id="video" playsinline></video>
+          <div id="artwork" class="artwork" hidden>
+            <div id="artwork-logo" class="logo"></div>
+          </div>
           <div id="overlay" class="overlay">
             <p id="status" role="status">Tuning...</p>
             <button id="retry" type="button" hidden>Try again</button>
@@ -32,6 +35,9 @@
           <button id="mute" class="icon" type="button" aria-label="Mute" title="Mute">
             <svg class="icon-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="stroke" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
             <svg class="icon-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="stroke" d="M16 9l6 6M22 9l-6 6"/></svg>
+          </button>
+          <button id="audio-only" class="icon" type="button" aria-label="Audio only" title="Audio only">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path class="stroke" d="M4 16v-4a8 8 0 0 1 16 0v4"/><path d="M3 14h4v7H5a2 2 0 0 1-2-2zM17 14h4v5a2 2 0 0 1-2 2h-2z"/></svg>
           </button>
           <button id="live" class="live" type="button">Go live</button>
           <button id="airplay" class="icon" type="button" aria-label="AirPlay" title="AirPlay" hidden>
@@ -56,7 +62,7 @@
       <dialog id="code" class="code" aria-labelledby="code-title">
         <h2 id="code-title">Play on another device</h2>
         <p>Open this address in a player such as VLC.</p>
-        <p class="code-url" role="status"><span id="code-base"></span><strong id="code-digits"></strong></p>
+        <p class="code-url" role="status"><span id="code-base"></span><strong id="code-digits"></strong><span id="code-suffix"></span></p>
         <p id="code-status" class="code-status">Getting a code...</p>
         <form method="dialog"><button>Close</button></form>
       </dialog>

@@ -59,6 +59,12 @@ class Settings(BaseSettings):
     """Input duration read unpaced at startup."""
     max_bandwidth: int | None = None
     """Highest HLS variant BANDWIDTH to use, in bits/s. None means no limit."""
+    audio_bitrate: PositiveInt | None = None
+    """Bitrate of the audio-only stream, in bits/s, re-encoded as stereo AAC.
+
+    None copies the upstream audio, which uses less CPU. Set it to save more
+    bandwidth, or if players can't decode the upstream audio.
+    """
     upstream_proxy: bool = True
     """Fetch HLS playlists and segments for ffmpeg over kept-alive connections."""
     prefetch_segments: int = 2
@@ -82,7 +88,8 @@ class Settings(BaseSettings):
     Segments are uploaded there when all of `s3_endpoint`, `s3_access_key_id`,
     `s3_secret_access_key`, `s3_bucket` and `s3_public_url` are set, and served
     from the relay when none are. Uploads use path-style URLs and
-    `UNSIGNED-PAYLOAD`, so the storage must accept both.
+    `UNSIGNED-PAYLOAD`, so the storage must accept both. The relay always serves
+    audio-only segments itself.
     """
     s3_region: str = "auto"
     """Signing region. `auto` suits Cloudflare R2. AWS needs the bucket's region."""

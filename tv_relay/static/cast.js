@@ -17,7 +17,8 @@ function loadSdk() {
  * receiver while a session is connected. Does nothing if the browser can't cast.
  *
  * `channel` resolves to the channel's details or undefined. `tune` resolves to
- * an absolute stream URL. `onChange` receives the controller whenever any of
+ * an absolute stream URL, or rejects with an error that can have a `userMessage`
+ * to show. `onChange` receives the controller whenever any of
  * its getters can have changed.
  */
 export async function init({ button, slug, channel, tune, onChange }) {
@@ -64,8 +65,8 @@ export async function init({ button, slug, channel, tune, onChange }) {
     let info;
     try {
       info = await mediaInfo(await tune());
-    } catch {
-      return fail("Couldn't tune this channel.");
+    } catch (e) {
+      return fail(e.userMessage ?? "Couldn't tune this channel.");
     }
     const { host, hostname } = new URL(info.contentId);
     if (LOOPBACK_HOSTS.has(hostname)) {
